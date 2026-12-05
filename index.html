@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>A surprise for you</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+html,body{margin:0;height:100%;background:#010207;overflow:hidden;font-family:system-ui,sans-serif;color:#fff}
+canvas{display:block;width:100%;height:100%}
+#bar{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:flex;gap:10px;padding:8px;background:rgba(10,10,18,.45);border:1px solid rgba(255,255,255,.1);border-radius:40px;backdrop-filter:blur(10px);transition:opacity .5s}
+#bar.h{opacity:0;pointer-events:none}
+#bar button{width:42px;height:42px;border-radius:50%;border:0;background:rgba(255,255,255,.08);cursor:pointer;display:grid;place-items:center;padding:0}
+#bar button:hover{background:rgba(255,255,255,.2)}
+svg{width:21px;height:21px;fill:#fff}
+#ld{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;pointer-events:none;text-shadow:0 0 12px #000;letter-spacing:.05em}
+.ring{width:38px;height:38px;border-radius:50%;border:3px solid rgba(255,255,255,.2);border-top-color:#fff;animation:sp 1s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+#gift{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:10px;cursor:pointer;text-align:center;padding:20px;z-index:4;text-shadow:0 0 14px #000}
+#gift h2{font-weight:300;letter-spacing:.1em;margin:6px 0 0;font-size:clamp(22px,5vw,34px)}
+#gbox{width:min(56vw,260px);height:auto;aspect-ratio:1/1;animation:fl 2.6s ease-in-out infinite;filter:drop-shadow(0 0 34px rgba(255,110,160,.5))}
+@keyframes fl{50%{transform:translateY(-12px) rotate(1.5deg)}}
+#lid{transform-box:fill-box;transform-origin:center}
+#gift.open #lid{transform:translateY(-110px) rotate(-16deg);opacity:0;transition:transform .9s ease-in,opacity .9s ease-in}
+#gift.open{animation:gout 1.4s forwards;pointer-events:none}
+@keyframes gout{60%{opacity:1;transform:scale(1.12)}100%{opacity:0;transform:scale(1.5)}}
+#sm{position:fixed;left:0;right:0;bottom:calc(84px + env(safe-area-inset-bottom,0px));text-align:center;padding:0 22px;font-size:clamp(17px,3.4vw,28px);font-weight:300;letter-spacing:.03em;text-shadow:0 0 14px #000,0 0 4px #000;opacity:0;pointer-events:none;z-index:3}
+#wel input{margin:0}
+#wel{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:14px;padding:20px}
+#wel h1{font-weight:300;letter-spacing:.08em;margin:0}
+#wel input{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);color:#fff;padding:10px 14px;border-radius:20px;text-align:center}
+#wel label{background:#fff;color:#000;padding:12px 26px;border-radius:30px;cursor:pointer;font-weight:600}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="wel"><h1>Surprise Gift Maker</h1>
+<div style="max-width:440px;opacity:.9;line-height:1.5">Turn a photo into a drone light show surprise for someone you love. Your photo stays on this computer.<br><br>
+<b>1.</b> Remove the photo’s background, then choose the PNG here.<br><b>2.</b> Add their name and a message, and preview the show.<br><b>3.</b> Press Share to get the gift link to send.</div>
+<a href="https://www.remove.bg/upload" target="_blank" rel="noopener" style="background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:#fff;padding:10px 22px;border-radius:30px;text-decoration:none">Remove background (free) ↗</a>
+<input id="wn" placeholder="Their name" maxlength="24"><input id="wm" placeholder="Your message (optional)" maxlength="160" style="width:min(320px,80vw)"><input id="wfr" placeholder="From (optional)" maxlength="40">
+<label>Choose a photo<input id="wf" type="file" accept="image/*" hidden></label><div style="opacity:.6">or drop one anywhere on this page</div></div>
+<div id="gift"><svg id="gbox" viewBox="0 0 200 200"><rect x="40" y="100" width="120" height="82" rx="4" fill="#d81b60"/><rect x="92" y="100" width="16" height="82" fill="#ffd54f"/>
+<g id="lid"><rect x="30" y="76" width="140" height="30" rx="4" fill="#ec407a"/><rect x="92" y="76" width="16" height="30" fill="#ffd54f"/>
+<ellipse cx="80" cy="64" rx="22" ry="12" transform="rotate(-25 80 64)" fill="none" stroke="#ffd54f" stroke-width="7"/><ellipse cx="120" cy="64" rx="22" ry="12" transform="rotate(25 120 64)" fill="none" stroke="#ffd54f" stroke-width="7"/><circle cx="100" cy="70" r="8" fill="#ffd54f"/></g></svg>
+<h2 id="gt"></h2><div id="gs"></div></div>
+<div id="ld"><div class="ring"></div><div>Launching your drone show…</div></div>
+<div id="bar"></div>
+
+<script>
+/* ---------- basics ---------- */
+const LS={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
+let state='idle',pending=false,isGift=false,msgText='',fromText='';
+const cv=document.getElementById('c'),ctx=cv.getContext('2d');
+let W,H,DPR,sky,horizon,t0=performance.now(),drones=[],bursts=[],rockets=[],nextRocket=1,sound=LS.get('dsound')==='1',actx,master,noiseBuf,hasPhoto=false;
+const Q=new URLSearchParams(location.search);
+let name=(Q.get('name')??Q.get('to')??'').toUpperCase().slice(0,24);msgText=(Q.get('msg')||'').slice(0,160);fromText=(Q.get('from')||'').slice(0,40);
+let photoSrc=Q.get('photo')||window.PHOTO_SRC||'';
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
+const sm=x=>{x=clamp(x);return x*x*x*(x*(6*x-15)+10)};   // smootherstep
+const sstep=(a,b,x)=>{x=clamp((x-a)/(b-a));return x*x*(3-2*x)};
+const R=(a,b)=>a+Math.random()*(b-a);
+
+/* ---------- single-stroke drone font (4x6 box) ---------- */
+const O_=[[1,0],[3,0],[4,1],[4,5],[3,6],[1,6],[0,5],[0,1],[1,0]],P_=[[0,6],[0,0],[3,0],[4,1],[4,2],[3,3],[0,3]];
+const F={A:[[[0,6],[2,0],[4,6]],[[.7,4],[3.3,4]]],B:[P_,[[3,3],[4,4],[4,5],[3,6],[0,6]]],C:[[[4,1],[3,0],[1,0],[0,1],[0,5],[1,6],[3,6],[4,5]]],
+D:[[[0,0],[0,6],[2.5,6],[4,4.5],[4,1.5],[2.5,0],[0,0]]],E:[[[4,0],[0,0],[0,6],[4,6]],[[0,3],[3,3]]],F:[[[4,0],[0,0],[0,6]],[[0,3],[3,3]]],
+G:[[[4,1],[3,0],[1,0],[0,1],[0,5],[1,6],[3,6],[4,5],[4,3.5],[2.5,3.5]]],H:[[[0,0],[0,6]],[[4,0],[4,6]],[[0,3],[4,3]]],
+I:[[[1,0],[3,0]],[[2,0],[2,6]],[[1,6],[3,6]]],J:[[[4,0],[4,5],[3,6],[1,6],[0,5]]],K:[[[0,0],[0,6]],[[4,0],[0,3.5]],[[1.3,2.6],[4,6]]],
+L:[[[0,0],[0,6],[4,6]]],M:[[[0,6],[0,0],[2,3],[4,0],[4,6]]],N:[[[0,6],[0,0],[4,6],[4,0]]],O:[O_],P:[P_],Q:[O_,[[2.5,4.5],[4,6]]],R:[P_,[[2,3],[4,6]]],
+S:[[[4,1],[3,0],[1,0],[0,1],[0,2],[1,3],[3,3],[4,4],[4,5],[3,6],[1,6],[0,5]]],T:[[[0,0],[4,0]],[[2,0],[2,6]]],U:[[[0,0],[0,5],[1,6],[3,6],[4,5],[4,0]]],
+V:[[[0,0],[2,6],[4,0]]],W:[[[0,0],[1,6],[2,3],[3,6],[4,0]]],X:[[[0,0],[4,6]],[[4,0],[0,6]]],Y:[[[0,0],[2,3],[4,0]],[[2,3],[2,6]]],Z:[[[0,0],[4,0],[0,6],[4,6]]],
+'0':[O_],'1':[[[1,1],[2,0],[2,6]],[[1,6],[3,6]]],'2':[[[0,1],[1,0],[3,0],[4,1],[4,2],[0,6],[4,6]]],
+'3':[[[0,1],[1,0],[3,0],[4,1],[4,2],[3,3],[1.5,3]],[[3,3],[4,4],[4,5],[3,6],[1,6],[0,5]]],'4':[[[3,6],[3,0],[0,4],[4,4]]],
+'5':[[[4,0],[0,0],[0,3],[3,3],[4,4],[4,5],[3,6],[0,6]]],'6':[[[4,.5],[3,0],[1,0],[0,1],[0,5],[1,6],[3,6],[4,5],[4,4],[3,3],[0,3]]],
+'7':[[[0,0],[4,0],[1.5,6]]],'8':[[[1,3],[0,2],[0,1],[1,0],[3,0],[4,1],[4,2],[3,3],[1,3],[0,4],[0,5],[1,6],[3,6],[4,5],[4,4],[3,3]]],
+'9':[[[4,3],[1,3],[0,2],[0,1],[1,0],[3,0],[4,1],[4,5],[3,6],[1,6]]],'-':[[[1,3],[3,3]]],'!':[[[2,0],[2,4.2]],[[2,6],[2,6]]],'.':[[[2,6],[2,6]]],
+'♥':[[[2,6],[0,3],[0,1],[1,0],[2,1],[3,0],[4,1],[4,3],[2,6]]]};
+
+/* ---------- skyline (pre-rendered once) ---------- */
+function buildSky(){
+  sky=document.createElement('canvas');sky.width=W*DPR;sky.height=H*DPR;
+  const g=sky.getContext('2d');g.scale(DPR,DPR);
+  const base=H*.965,k=clamp(W/1100,.45,1);
+  const gl=g.createLinearGradient(0,H*.8,0,base);gl.addColorStop(0,'rgba(70,35,90,0)');gl.addColorStop(1,'rgba(90,45,80,.45)');
+  g.fillStyle=gl;g.fillRect(0,H*.8,W,base-H*.8);
+  g.fillStyle='#030306';
+  for(let x=0;x<W;){
+    const w=(18+Math.random()*55)*k,h=H*(.03+Math.random()*Math.random()*(W>H?.10:.07));
+    g.fillStyle='#030306';g.fillRect(x,base-h,w,h+1);
+    if(Math.random()<.12)g.fillRect(x+w/2-1,base-h-H*.025,2,H*.025);
+    for(let wx=x+3;wx<x+w-3;wx+=6)for(let wy=base-h+4;wy<base-4;wy+=7)
+      if(Math.random()<.06){g.fillStyle=`rgba(255,${190+Math.random()*50|0},120,${.25+Math.random()*.35})`;g.fillRect(wx,wy,2,2)}
+    x+=w;
+  }
+  g.fillStyle='#030306';g.fillRect(0,base,W,H-base);
+}
+
+/* ---------- photo reading ---------- */
+const dist3=(a,d,i)=>Math.hypot(a[0]-d[i],a[1]-d[i+1],a[2]-d[i+2]);
+function removeBg(d,aw,ah,cl,tol,oval){
+  // flood-fill background from borders, never entering the protected oval
+  const bg=new Uint8Array(aw*ah),st=[],inO=(x,y)=>((x-oval.cx)/oval.rx)**2+((y-oval.cy)/oval.ry)**2<1;
+  const isBg=(x,y)=>{const i=y*aw+x;if(d[i*4+3]<128)return true;if(inO(x,y))return false;let m=1e9;for(const k of cl)m=Math.min(m,dist3(k,d,i*4));return m<tol};
+  const push=(x,y)=>{if(x<0||y<0||x>=aw||y>=ah||bg[y*aw+x])return;if(isBg(x,y)){bg[y*aw+x]=1;st.push(x,y)}};
+  for(let x=0;x<aw;x++){push(x,0);push(x,ah-1)}for(let y=0;y<ah;y++){push(0,y);push(aw-1,y)}
+  while(st.length){const y=st.pop(),x=st.pop();push(x+1,y);push(x-1,y);push(x,y+1);push(x,y-1)}
+  const s=new Uint8Array(aw*ah);for(let i=0;i<s.length;i++)s[i]=bg[i]?0:1;
+  const[lm,bl]=largest(s,aw,ah);for(const b of bl){let hit=false;for(const p of b)if(inO(p%aw,(p/aw)|0)){hit=true;break}if(hit)for(const p of b)lm[p]=1} // also keep the piece holding the face
+  return lm;
+}
+function largest(s,aw,ah,minSz=1,fn){ // connected blobs; returns [largestMask, blobs]
+  const lab=new Int32Array(aw*ah),blobs=[];
+  for(let i=0;i<s.length;i++){if(!s[i]||lab[i])continue;const id=blobs.length+1,st=[i],px=[];lab[i]=id;
+    while(st.length){const p=st.pop();px.push(p);const x=p%aw,y=p/aw|0;
+      for(const q of[x>0?p-1:-1,x<aw-1?p+1:-1,y>0?p-aw:-1,y<ah-1?p+aw:-1])if(q>=0&&s[q]&&!lab[q]){lab[q]=id;st.push(q)}}
+    blobs.push(px)}
+  let best=[];for(const b of blobs)if(b.length>best.length)best=b;
+  const m=new Uint8Array(aw*ah);for(const p of best)m[p]=1;
+  return[m,blobs.filter(b=>b.length>=minSz)];
+}
+const pct=(a,p)=>{a=Array.from(a).sort((x,y)=>x-y);return a[Math.min(a.length-1,Math.floor(p*a.length))]||0};
+const isSkin=(r,g,b)=>{const Y=.299*r+.587*g+.114*b,Cb=128-.1687*r-.3313*g+.5*b,Cr=128+.5*r-.4187*g-.0813*b;return Y>30&&Cr>136&&Cr<178&&Cb>80&&Cb<132&&r>b};
+
+function analyze(img){
+  const aw=520,ah=Math.round(img.height/img.width*520),c=document.createElement('canvas');c.width=aw;c.height=ah;
+  const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(img,0,0,aw,ah);
+  const id=g.getImageData(0,0,aw,ah),d=id.data,N=aw*ah;
+  // (a) learn background colours: k-means on top rows + side columns
+  const S=[];for(let x=0;x<aw;x++)for(let y=0;y<3;y++)S.push(y*aw+x);
+  for(let y=0;y<ah*.62;y++)for(const x of[0,1,2,aw-3,aw-2,aw-1])S.push(y*aw+x);
+  let cent=[0,1,2,3].map(i=>{const p=S[Math.floor(i*S.length/4)]*4;return[d[p],d[p+1],d[p+2]]}),cnt=[];
+  for(let it=0;it<10;it++){const sum=cent.map(()=>[0,0,0,0]);
+    for(const p of S){let b=0,bd=1e9;cent.forEach((k,i)=>{const e=dist3(k,d,p*4);if(e<bd){bd=e;b=i}});const s=sum[b];s[0]+=d[p*4];s[1]+=d[p*4+1];s[2]+=d[p*4+2];s[3]++}
+    cnt=sum.map(s=>s[3]);cent=sum.map((s,i)=>s[3]?[s[0]/s[3],s[1]/s[3],s[2]/s[3]]:cent[i])}
+  let cl=cent.filter((_,i)=>cnt[i]>=S.length*.1);if(!cl.length)cl=cent;
+  const bd=S.map(p=>Math.min(...cl.map(k=>dist3(k,d,p*4))));
+  const tol=clamp(pct(bd,.85)*1.6+16,24,72);
+  const ovalAt=(cx,cy,rx,ry)=>({cx,cy,rx,ry});
+  const fallbackOval={cx:aw/2,cy:ah*.5,rx:aw*.34,ry:ah*.5};
+  const getSubj=o=>{let s=removeBg(d,aw,ah,cl,tol,o),f=s.reduce((a,b)=>a+b,0)/N;
+    if(f<.05||f>.92){s=new Uint8Array(N);for(let y=0;y<ah;y++)for(let x=0;x<aw;x++)if(((x-fallbackOval.cx)/fallbackOval.rx)**2+((y-fallbackOval.cy)/fallbackOval.ry)**2<1||y>ah*.8)s[y*aw+x]=1}return s};
+  let subj=getSubj(ovalAt(aw*.5,ah*.42,aw*.13,ah*.18));
+  // (b) find the face: skin-coloured blobs inside the subject
+  const L0=new Float32Array(N);let chroma=0,cn=0;
+  for(let i=0;i<N;i++){const r=d[i*4],g2=d[i*4+1],b=d[i*4+2];L0[i]=(.299*r+.587*g2+.114*b)/255;if(subj[i]){chroma+=Math.max(r,g2,b)-Math.min(r,g2,b);cn++}}
+  const bw=chroma/Math.max(1,cn)<16;
+  const cand=new Uint8Array(N);
+  if(bw){const ys=[];for(let i=0;i<N;i++)if(subj[i]&&i/aw<ah*.7)ys.push(L0[i]);const th=pct(ys,.62);for(let i=0;i<N;i++)if(subj[i]&&i/aw<ah*.7&&L0[i]>th)cand[i]=1}
+  else{const sb=[];for(let i=0;i<N;i++)if(subj[i]&&isSkin(d[i*4],d[i*4+1],d[i*4+2]))sb.push(L0[i]);const th=.55*pct(sb,.9);
+    for(let i=0;i<N;i++)if(subj[i]&&isSkin(d[i*4],d[i*4+1],d[i*4+2])&&L0[i]>th)cand[i]=1}
+  const blobs=largest(cand,aw,ah,Math.max(30,N*.0004))[1];
+  let top=1e9,face=null,bestS=0;
+  for(const b of blobs){let x0=1e9,x1=-1,y0=1e9,y1=-1,edge=false;
+    for(const p of b){const x=p%aw,y=p/aw|0;x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);if(x==0||y==0||x==aw-1||y==ah-1)edge=true}
+    const w=x1-x0+1,h=y1-y0+1,asp=h/w,fill=b.length/(w*h);
+    const sc=Math.sqrt(b.length)*((asp>.7&&asp<3)?1:.35)*(fill>.4?1:fill>.25?.6:.3)*(edge?.12:1)*(b.length>N*.25?.1:1)
+      *(1-Math.abs((x0+x1)/2-aw/2)/aw)*(1-.5*y0/ah);
+    if(sc>bestS){bestS=sc;face={b,x0,y0,x1,y1}}}
+  if(face){ // size the face from the top 45% of blob rows
+    const rows=Math.max(1,Math.round((face.y1-face.y0+1)*.45)),ws=[];
+    for(let r=0;r<rows;r++){let a=1e9,z=-1;for(const p of face.b){if((p/aw|0)==face.y0+r){const x=p%aw;a=Math.min(a,x);z=Math.max(z,x)}}if(z>=0)ws.push(z-a+1)}
+    let sx=0,sn=0;for(const p of face.b){if((p/aw|0)<face.y0+rows){sx+=p%aw;sn++}}const fw=pct(ws,.7),fh=fw*1.32,cx=sn?sx/sn:(face.x0+face.x1)/2,ty=face.y0-.08*fw;
+    face={cx,cy:ty+fh/2,rx:fw/2*1.06,ry:fh/2*1.06,fw,fh,top:ty}
+  }else face={cx:aw/2,cy:ah*.4,rx:aw*.17,ry:ah*.22,fw:aw*.32,fh:ah*.4,top:ah*.2};
+  let hasA=false;for(let i=3;i<d.length;i+=4)if(d[i]<250){hasA=true;break}
+  const s0=hasA?null:getSubj(ovalAt(face.cx,face.cy,face.rx*1.2,face.ry*1.2));
+  if(s0){ // dark hair on a dark background can't be told apart by colour: add the dark pixels in a head-shaped zone around the face
+    for(let y=0;y<ah;y++)for(let x=0;x<aw;x++){const i=y*aw+x,ex=(x-face.cx)/(face.rx*1.75),ey=(y-(face.cy-face.fh*.08))/(face.ry*1.45);
+      if(ex*ex+ey*ey<1&&y<face.cy+face.ry*.7&&L0[i]<.28)s0[i]=1}}
+  {let m=new Float32Array(N);for(let i=0;i<N;i++)m[i]=hasA?(d[i*4+3]>=128?1:0):s0[i]; // blur the mask 3x (5x5 box) then re-threshold: smooth contour
+  for(let pass=0;pass<3;pass++){const t=new Float32Array(N);
+    for(let y=0;y<ah;y++)for(let x=0;x<aw;x++){let s=0,n=0;for(let j=-2;j<=2;j++){const yy=y+j;if(yy<0||yy>=ah)continue;for(let i=-2;i<=2;i++){const xx=x+i;if(xx<0||xx>=aw)continue;s+=m[yy*aw+xx];n++}}t[y*aw+x]=s/n}
+    m=t}
+  subj=new Uint8Array(N);for(let i=0;i<N;i++)subj[i]=m[i]>.5?1:0}
+  // (d) exposure: stretch + gamma so the face reads bright and clear
+  const ls=[];for(let i=0;i<N;i++)if(subj[i])ls.push(L0[i]);
+  const lo=pct(ls,.02),hi=pct(ls,.985),inF=i=>((i%aw-face.cx)/face.rx)**2+((((i/aw)|0)-face.cy)/face.ry)**2<1;
+  const st=v=>clamp((v-lo)/Math.max(.05,hi-lo));
+  const fl=[];for(let i=0;i<N;i++)if(subj[i]&&inF(i))fl.push(st(L0[i]));
+  const gam=Math.log(.55)/Math.log(Math.max(.02,pct(fl,.6)||.5));
+  const E=new Float32Array(N*3),L=new Float32Array(N);
+  for(let i=0;i<N;i++){const o=L0[i],n=Math.pow(st(o),clamp(gam,.2,3)),k=o>.003?n/o:0;
+    for(let c=0;c<3;c++)E[i*3+c]=clamp(d[i*4+c]*k,0,255);L[i]=n}
+  // (e) skin map from the face's average colour
+  let ar=0,ag=0,ab=0,an=0,fb=0;
+  for(let i=0;i<N;i++){const x=i%aw,y=(i/aw)|0;if(((x-face.cx)/(face.rx/2))**2+((y-face.cy)/(face.ry/2))**2<1){ar+=E[i*3];ag+=E[i*3+1];ab+=E[i*3+2];fb+=L[i];an++}}
+  const avg=[ar/an,ag/an,ab/an],FACE_L=Math.max(.3,fb/an);
+  const skin=new Uint8Array(N);for(let i=0;i<N;i++)if(Math.hypot(E[i*3]-avg[0],E[i*3+1]-avg[1],E[i*3+2]-avg[2])<62&&L[i]>.6*FACE_L)skin[i]=1;
+  // (f) bust shape: round the straight bottom edge into shoulders
+  const bust=new Uint8Array(N);
+  for(let y=0;y<ah;y++)for(let x=0;x<aw;x++){const dx=(x-face.cx)/(aw/2);if(subj[y*aw+x]&&y<ah*.985-ah*.06*dx*dx)bust[y*aw+x]=1}
+  return{aw,ah,E,L,skin,subj,bust,face,FACE_L,avg};
+}
+
+/* ---------- build the drones for the current photo ---------- */
+function buildShow(A){
+  drones=[];const{aw,ah,E,L,skin,subj,bust,face,FACE_L}=A;
+  const textH=name?Math.min(H*.06,W*.1):0,gap=name?H*.02:0,room=horizon-H*(W>H?.14:.11);
+  const sc=Math.min(W*.9/aw,(room-textH-gap)/ah),pw=aw*sc,ph=ah*sc,spare=room-ph-gap-textH;
+  const top=Math.max(H*.025,W>H?spare-H*.04:spare*.45),ox=(W-pw)/2;
+  const inF=(x,y)=>((x-face.cx)/face.rx)**2+((y-face.cy)/face.ry)**2<1;
+  let skinArea=0;for(let y=0;y<ah;y++)for(let x=0;x<aw;x++){const i=y*aw+x;if(bust[i])skinArea++}
+  const sp=Math.max(2.4,Math.sqrt(skinArea*sc*sc/13000)),rad=Math.max(1,Math.round(sp/sc*.4));
+  // integral image of brightness for local-average test
+  const I=new Float64Array((aw+1)*(ah+1));
+  for(let y=0;y<ah;y++){let r=0;for(let x=0;x<aw;x++){r+=L[y*aw+x];I[(y+1)*(aw+1)+x+1]=I[y*(aw+1)+x+1]+r}}
+  const box=(x,y,h)=>{const x0=clamp(x-h,0,aw-1)|0,x1=clamp(x+h+1,1,aw)|0,y0=clamp(y-h,0,ah-1)|0,y1=clamp(y+h+1,1,ah)|0;
+    return(I[y1*(aw+1)+x1]-I[y0*(aw+1)+x1]-I[y1*(aw+1)+x0]+I[y0*(aw+1)+x0])/((x1-x0)*(y1-y0))};
+  const patch=(px,py)=>{let r=0,g=0,b=0,l=0,sk=0,dk=0,n=0;
+    for(let y=py-rad;y<=py+rad;y++)for(let x=px-rad;x<=px+rad;x++){if(x<0||y<0||x>=aw||y>=ah)continue;const i=y*aw+x;
+      r+=E[i*3];g+=E[i*3+1];b+=E[i*3+2];l+=L[i];sk+=skin[i];dk+=L[i]<FACE_L*.38?1:0;n++}
+    n=n||1;return{r:r/n,g:g/n,b:b/n,L:l/n,sk:sk/n,dk:dk/n}};
+  const colour=(p,hair,px,py)=>{ // true photo colour, a little more saturated, with local contrast so eyes/brows/lips/strands show
+    let c=[p.r,p.g,p.b];const m=(c[0]+c[1]+c[2])/3;c=c.map(v=>m+(v-m)*1.15);let k=1.25;
+    if(px!==undefined){const la=box(px,py,8)+.03;k*=clamp(Math.pow((p.L+.03)/la,.7),.55,1.6)}
+    return c.map(v=>clamp(v*k+4,0,255))};
+  // spatial hash
+  const hash=new Map(),cs=sp;
+  const ok=(x,y,m)=>{const cx=Math.floor(x/cs),cy=Math.floor(y/cs);for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){const a=hash.get((cx+i)+','+(cy+j));if(a)for(const d of a)if((d.x-x)**2+(d.y-y)**2<m*m)return false}return true};
+  const R_=Math.max(.9,sp*.3),fadeA=py=>.12+.88*sstep(0,1,(ah*.985-py)/(ah*.2));
+  const add=(x,y,col,type,a,extra)=>{const d=Object.assign({x,y,col,type,a,w:0,side:0},extra);drones.push(d);
+    const k=Math.floor(x/cs)+','+Math.floor(y/cs);(hash.get(k)||hash.set(k,[]).get(k)).push(d)};
+  const toS=(px,py)=>[ox+px*sc,top+py*sc],toP=(x,y)=>[((x-ox)/sc)|0,((y-top)/sc)|0];
+  // 1) silhouette along the real subject edge
+  for(let y=1;y<ah-1;y++)for(let x=1;x<aw-1;x++){const i=y*aw+x;
+    if(!bust[i]||(subj[i+1]&&subj[i-1]&&subj[i+aw]&&subj[i-aw]))continue;
+    const[sx,sy]=toS(x,y);if(!ok(sx,sy,.92*sp))continue;
+    const dx=face.cx-x,dy=face.cy-y,dl=Math.hypot(dx,dy)||1,ix=clamp(Math.round(x+dx/dl*2.2*rad),0,aw-1),iy=clamp(Math.round(y+dy/dl*2.2*rad),0,ah-1);
+    const p=patch(ix,iy);add(sx,sy,colour(p,true,ix,iy),2,fadeA(y),{py:y,w:0})}
+  // 2) skin fill on a clean hex grid, with gaps for eyes, brows, nostrils, smile
+  const rs=sp*.866;let row=0;
+  for(let y=top;y<top+ph;y+=rs,row++)for(let x=ox+(row%2?sp/2:0);x<ox+pw;x+=sp){
+    const[px,py]=toP(x,y);if(px<0||py<0||px>=aw||py>=ah||!bust[py*aw+px])continue;
+    const p=patch(px,py),f=inF(px,py),isS=f||p.sk>.5;
+    const lips=(()=>{const mx=Math.max(p.r,p.g,p.b),mn=Math.min(p.r,p.g,p.b);if(mx-mn<1)return false;let h=0;const dd=mx-mn;
+      if(mx==p.r)h=((p.g-p.b)/dd+6)%6;else if(mx==p.g)h=(p.b-p.r)/dd+2;else h=(p.r-p.g)/dd+4;h*=60;return(h<15||h>335)&&dd/mx>.3})();
+    if(!isS){if(!ok(x,y,.62*sp))continue;const o=Math.hypot((px-face.cx)/face.rx,(py-face.cy)/face.ry);add(x,y,colour(p,true,px,py),1,fadeA(py),{py,w:p.L<.5?clamp((py-face.top+face.fh*.2)/(face.fh*1.5))*sstep(1,1.8,o):0,side:px<face.cx?-1:1});continue}
+    
+    if(!ok(x,y,.62*sp))continue;add(x,y,colour(p,false,p
